@@ -1,0 +1,5 @@
+project_id = "codemedia"
+
+[functions.codemedia]
+# CODEMEDIA validates its own username/password session on protected routes.
+verify_jwt = false

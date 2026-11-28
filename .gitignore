@@ -1,0 +1,7 @@
+dist/
+node_modules/
+*.sqlite*
+
+.env.local
+supabase/functions/codemedia/worker.generated.js
+supabase/.temp/

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#09100d"><title>CODEMEDIA // The Feed</title><meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://paignvdxluriododkprt.supabase.co; img-src 'self' https://paignvdxluriododkprt.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'"><meta name="codemedia-api" content="https://paignvdxluriododkprt.supabase.co/functions/v1/codemedia/api/"><link rel="stylesheet" href="./style.css"></head>
+<body>
+<div class="layout">
+<aside class="rail">
+  <a class="brand" href="#feed"><span class="mark">&gt;_</span><span>CODE<span class="green">MEDIA</span><small>THE BUILDER NETWORK</small></span></a>
+  <nav aria-label="Main navigation">
+    <span class="label">WORKSPACE</span>
+    <button data-nav="feed"><i>⌂</i> Home</button>
+    <button data-nav="profile"><i>♙</i> Profile</button>
+  </nav>
+  <button class="primary compose" data-action="compose"><i>+</i> New post</button>
+  <div class="rail-bottom" id="identity"></div>
+</aside>
+<div class="workspace">
+  <header class="top"><span><b>~/</b> <span id="path">feed</span></span><button class="quiet" data-action="auth" id="top-account">Sign in</button></header>
+  <div class="content">
+    <main id="main" aria-live="polite"></main>
+  </div>
+</div>
+</div>
+<dialog id="dialog"><div class="dialog-bar"><span>CODEMEDIA / <strong id="dialog-label"></strong></span><button type="button" data-action="close" aria-label="Close dialog">×</button></div><div id="dialog-body"></div></dialog>
+<div id="notice" role="status"></div>
+<script src="./app.js"></script>
+</body></html>
