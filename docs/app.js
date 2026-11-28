@@ -7,12 +7,6 @@ let sessionToken = hostedApi ? localStorage.getItem(sessionKey) : null
 const dialog = $('#dialog')
 const filters = ['All','Project','Help','Issue','Showcase']
 const state = {me:null,view:'feed',tag:'All',revision:0}
-const samples = [
-  {id:'sample-orbit',uid:'vectorbyte',name:'vectorbyte',tag:'Project',title:'I built a planetarium in my terminal',body:'Orbit is a tiny Rust CLI that renders the night sky with braille characters. The preview shows the first pass at drawing planetary rings.'},
-  {id:'sample-parser',uid:'stackmoss',name:'stackmoss',tag:'Help',title:'How would you test this markdown parser?',body:'I have basic cases for nested lists and code blocks. What edge cases would you add before publishing it?'},
-  {id:'sample-palette',uid:'pixelroot',name:'pixelroot',tag:'Showcase',title:'A small color palette tool for the command line',body:'Paste a hex color to get accessible foreground colors and export the result as CSS variables.'},
-  {id:'sample-keyboard',uid:'keyframe',name:'keyframe',tag:'Issue',title:'Scrolling skips the last item on mobile',body:'My list snaps correctly on desktop. On a smaller viewport the last item appears to stop a few pixels short.'}
-]
 const safe = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))
 const avatar = name => '<span class="avatar" aria-hidden="true">'+safe(name.slice(0,2).toUpperCase())+'</span>'
 const heading = (crumb,title,caption='') => `<div class="page-head"><div class="eyebrow">${crumb}</div><h1>${title}</h1>${caption?'<p class="subtitle">'+caption+'</p>':''}</div>`
@@ -100,74 +94,17 @@ function renderChrome() {
   })
 }
 function postMarkup(post) {
-  const demo = post.id.startsWith('sample-')
   const own = state.me?.id === post.uid
   const preview = post.body.length > 115 ? post.body.slice(0,115)+'…' : post.body
   const clipped = preview !== post.body || post.body.split('\n').length > 3 || post.title.length > 42
-  const author = avatar(post.name)+`<span>${safe(post.name)}<small>@${safe(post.uid)} · ${demo?'Sample post':date(post.created)}</small></span>`
-  const image = post.mime ? `<img class="picture" src="${safe(apiBase)}image/${safe(post.id)}" alt="Image attached to ${safe(post.title)}" loading="lazy">` :
-    post.id === 'sample-orbit' ? '<div class="terminal"><div class="terminal-bar"><span class="dots">● ● ●</span><span>orbit — terminal preview</span></div><canvas role="img" aria-label="A green terminal rendering of a ringed planet"></canvas></div>' : ''
+  const author = avatar(post.name)+`<span>${safe(post.name)}<small>@${safe(post.uid)} · ${date(post.created)}</small></span>`
+  const image = post.mime ? `<img class="picture" src="${safe(apiBase)}image/${safe(post.id)}" alt="Image attached to ${safe(post.title)}" loading="lazy">` : ''
   return `<article class="post"><div class="post-stage ${image?'has-media':'text-post'}">
     <span class="tag ${safe(post.tag)}"># ${safe(post.tag)}</span>${image||'<span class="prompt" aria-hidden="true">&gt;_</span>'}
     <div class="post-copy"><h2>${safe(post.title)}</h2><p>${safe(preview)}</p>
     ${clipped?button('Read more','read',post.id,'text-button'):''}</div></div>
-    <footer class="post-header">${demo?'<div class="author">'+author+'</div>':button(author,'profile',post.uid,'author')}
+    <footer class="post-header">${button(author,'profile',post.uid,'author')}
     ${own?button('Delete','delete',post.id,'text-button'):''}</footer></article>`
-}
-function drawOrbit() {
-  const canvas = $('canvas')
-  if (!canvas) return
-  const W = 860, H = 290
-  canvas.width = W
-  canvas.height = H
-  const c = canvas.getContext('2d')
-  const glow = c.createRadialGradient(445,147,12,445,147,340)
-  glow.addColorStop(0,'#17321e')
-  glow.addColorStop(1,'#07100a')
-  c.fillStyle = glow
-  c.fillRect(0,0,W,H)
-  c.fillStyle = '#17351f'
-  for (let x=0;x<W;x+=15) for (let y=0;y<H;y+=15) c.fillRect(x,y,1,1)
-  for (let i=0;i<125;i++) {
-    const x = (i*139.713)%W, y = (i*i*15.517)%H
-    c.fillStyle = i%7 ? '#416a4e' : '#91cfa2'
-    c.fillRect(x,y,i%7?1:2,i%7?1:2)
-  }
-  const cx = 463, cy = 147
-  function rings(start,end) {
-    for (let r=119;r<=194;r+=5) {
-      c.beginPath()
-      c.strokeStyle = r%3?'#3e7b50':'#7bd390'
-      c.ellipse(cx,cy,r,r*.25,-.23,start,end)
-      c.stroke()
-    }
-  }
-  rings(Math.PI,Math.PI*2)
-  c.save()
-  c.beginPath()
-  c.arc(cx,cy,77,0,Math.PI*2)
-  c.clip()
-  const sphere = c.createRadialGradient(cx-35,cy-33,0,cx,cy,80)
-  sphere.addColorStop(0,'#a4fcb0')
-  sphere.addColorStop(.6,'#3b8e54')
-  sphere.addColorStop(1,'#132c1b')
-  c.fillStyle = sphere
-  c.fillRect(cx-80,cy-80,160,160)
-  for (let y=-76;y<=76;y+=4) {
-    c.strokeStyle = y%12?'#0a291b55':'#b1fdac55'
-    c.beginPath()
-    c.moveTo(cx-82,cy+y+13)
-    c.quadraticCurveTo(cx-7,cy+y+34,cx+85,cy+y-18)
-    c.stroke()
-  }
-  c.restore()
-  rings(0,Math.PI)
-  c.font = '700 13px monospace'
-  c.fillStyle = '#95d4a5'
-  c.fillText('$ orbit render saturn',22,29)
-  c.fillStyle = '#6a9b78'
-  c.fillText('MODE  BRAILLE',22,H-20)
-  c.fillText('SATURN / 06',W-126,H-20)
 }
 function tabs() {
   return '<div class="tabs" aria-label="Filter by tag">'+filters.map(tag=>button(tag,'filter',tag,state.tag===tag?'active':'')).join('')+'</div>'
@@ -180,10 +117,8 @@ async function loadFeed(feed,revision,{user='',append=false}={}) {
   }
   const posts = await api('feed?'+query)
   if (revision !== state.revision) return
-  const showSamples = !posts.length && !append && !state.me && !user
-  const visible = showSamples ? samples.filter(p=>state.tag==='All'||p.tag===state.tag) : posts
-  visible.forEach(post=>state.posts.set(post.id,post))
-  const markup = visible.map(postMarkup).join('')
+  posts.forEach(post=>state.posts.set(post.id,post))
+  const markup = posts.map(postMarkup).join('')
   if (append) feed.querySelector('.more')?.remove()
   if (append) feed.insertAdjacentHTML('beforeend',markup)
   else feed.innerHTML = markup || empty('No posts here yet.')
@@ -194,7 +129,6 @@ async function loadFeed(feed,revision,{user='',append=false}={}) {
     feed.insertAdjacentHTML('beforeend',button('Load more posts','more','','more'))
   }
   if (feed.matches('.feed')) $('.stepper').hidden = feed.querySelectorAll('.post,.more').length < 2
-  drawOrbit()
 }
 async function refreshFollowBacks(revision=state.revision) {
   const container = $('#follow-backs')
