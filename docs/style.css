@@ -67,3 +67,29 @@
   .chat{height:calc(100dvh - 180px)}
   .chat-header,.thread{padding:12px}
 }
+
+.project-links{margin:0;border:1px solid var(--edge);border-radius:8px;padding:10px;display:grid;gap:10px}
+.project-links legend{color:var(--muted);font-size:13px}
+.project-links[hidden]{display:none}
+.code-input,.snippet pre{font:13px/1.5 var(--mono)}
+.post-links{display:flex;flex-wrap:wrap;gap:12px}
+.post-links a{color:var(--green);text-decoration:underline;margin-top:12px}
+.snippet,.comment{margin-top:12px;border:1px solid var(--edge);border-radius:8px;padding:12px}
+.snippet pre{margin:8px 0 0;overflow:auto;max-height:260px}
+.comments{margin-top:20px;border-top:1px solid var(--edge)}
+.comments form{margin-top:14px}
+.comments form .primary{justify-self:start}
+.comment.accepted{border-color:#527460}
+.comment .tag{margin-bottom:8px}
+.inbox{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.inbox-entry{display:flex;align-items:center;text-align:left;width:100%;gap:12px;background:var(--panel)}
+.inbox-person{flex:1;min-width:0}
+.inbox-person strong,.inbox-person small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.inbox-person small,.inbox-entry time{color:var(--muted);font-size:12px}
+.inbox-entry time{text-align:right;max-width:30%}
+@media(max-width:620px){
+  .chat-header{gap:7px}
+  .chat-header .quiet{padding:6px}
+  .feed{height:calc(100dvh - 268px)}
+  #follow-backs:not([hidden])+.viewer .feed{height:calc(100dvh - 304px)}
+}

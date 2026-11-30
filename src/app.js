@@ -59,6 +59,11 @@ function compose() {
   showDialog('NEW POST',`<h2>New post</h2><form data-form="posts"><label>Title<input name="title" required maxlength="100"></label>
     <label>Tag<select name="tag">${filters.slice(1).map(tag=>'<option>'+tag+'</option>').join('')}</select></label>
     <label>Description<textarea name="body" required maxlength="3000"></textarea></label>
+    <fieldset class="project-links"><legend>Project links (optional)</legend>
+      <label>Repository<input type="url" name="repo_url" maxlength="2000" placeholder="https://github.com/…"></label>
+      <label>Live demo<input type="url" name="demo_url" maxlength="2000" placeholder="https://…"></label>
+    </fieldset>
+    <label>Code snippet (optional)<textarea class="code-input" name="snippet" spellcheck="false" maxlength="6000"></textarea></label>
     <label>Image · optional · up to 1.5 MB<input name="image" type="file" accept="image/png,image/jpeg,image/webp"></label>
     <div class="error" role="alert"></div><button class="primary">Publish post</button></form>`)
 }
@@ -85,9 +90,10 @@ async function showConnections(list) {
 }
 function route() {
   const [view,id] = location.hash.slice(1).split('/')
-  state.view = ['profile','thread'].includes(view) ? view : 'feed'
+  state.view = ['profile','thread','inbox'].includes(view) ? view : 'feed'
   state.id = /^[a-z0-9_]{3,24}$/.test(id || '') ? id : ''
   state.tag = 'All'
+  state.following = false
   render()
 }
 function nav(view,id='') {
@@ -96,13 +102,13 @@ function nav(view,id='') {
   else location.hash = hash
 }
 function renderChrome() {
-  $('#path').textContent = state.view === 'thread' ? 'messages / '+state.id : state.view==='feed'?'home':state.view
+  $('#path').textContent = state.view === 'thread' ? 'messages / '+state.id : state.view==='inbox'?'messages':state.view==='feed'?'home':state.view
   $('#top-account').textContent = state.me ? 'Sign out' : 'Sign in'
   $('#identity').innerHTML = state.me
     ? `<button class="identity" data-nav="profile">${avatar(state.me.name)}<span>${safe(state.me.name)}<small>@${safe(state.me.id)}</small></span></button>`
     : '<button class="identity" data-action="login"><span class="avatar">?</span><span>Guest<small>Sign in</small></span></button>'
   document.querySelectorAll('nav button').forEach(el=>{
-    const active = el.dataset.nav === (state.view==='thread'?'profile':state.view)
+    const active = el.dataset.nav === (state.view==='thread'?'inbox':state.view)
     el.classList.toggle('active',active)
     if (active) el.setAttribute('aria-current','page')
     else el.removeAttribute('aria-current')
@@ -111,32 +117,37 @@ function renderChrome() {
 function postMarkup(post) {
   const own = state.me?.id === post.uid
   const preview = post.body.length > 115 ? post.body.slice(0,115)+'…' : post.body
-  const clipped = preview !== post.body || post.body.split('\n').length > 3 || post.title.length > 42
   const author = avatar(post.name)+`<span>${safe(post.name)}<small>@${safe(post.uid)} · ${date(post.created)}</small></span>`
   const image = post.mime ? `<img class="picture" src="${safe(apiBase)}image/${safe(post.id)}" alt="Image attached to ${safe(post.title)}" loading="lazy">` : ''
   return `<article class="post"><div class="post-stage ${image?'has-media':'text-post'}">
-    <span class="tag ${safe(post.tag)}"># ${safe(post.tag)}</span>${image||'<span class="prompt" aria-hidden="true">&gt;_</span>'}
+    <span class="tag ${safe(post.tag)}"># ${safe(post.tag)}${post.solution?' · Solved':''}</span>${image||'<span class="prompt" aria-hidden="true">&gt;_</span>'}
     <div class="post-copy"><h2>${safe(post.title)}</h2><p>${safe(preview)}</p>
-    ${clipped?button('Read more','read',post.id,'text-button'):''}</div></div>
+    ${button('View post &amp; comments','read',post.id,'text-button')}</div></div>
     <footer class="post-header">${button(author,'profile',post.uid,'author')}
     ${own?button('Delete','delete',post.id,'text-button'):''}</footer></article>`
 }
 function tabs() {
   return '<div class="tabs" aria-label="Filter by tag">'+filters.map(tag=>button(tag,'filter',tag,state.tag===tag?'active':'')).join('')+'</div>'
 }
+function feedTabs() {
+  return `<div class="tabs" aria-label="Post sources">
+    <button data-action="source" data-id="all" aria-pressed="${!state.following}" class="${state.following?'':'active'}">For everyone</button>
+    <button data-action="source" data-id="following" aria-pressed="${!!state.following}" class="${state.following?'active':''}">Following</button>
+  </div>`
+}
 async function loadFeed(feed,revision,{user='',append=false}={}) {
   const query = new URLSearchParams({tag:state.tag==='All'?'':state.tag,user})
+  if (state.view==='feed' && state.following) query.set('following','1')
   if (append) {
     query.set('before',feed.dataset.before)
     query.set('cursor',feed.dataset.cursor)
   }
   const posts = await api('feed?'+query)
   if (revision !== state.revision) return
-  posts.forEach(post=>state.posts.set(post.id,post))
   const markup = posts.map(postMarkup).join('')
   if (append) feed.querySelector('.more')?.remove()
   if (append) feed.insertAdjacentHTML('beforeend',markup)
-  else feed.innerHTML = markup || empty('No posts here yet.')
+  else feed.innerHTML = markup || empty(state.view==='feed' && state.following?'No matching posts from people you follow yet.':'No posts here yet.')
   if (posts.length===12) {
     const last = posts.at(-1)
     feed.dataset.before = last.created
@@ -144,6 +155,37 @@ async function loadFeed(feed,revision,{user='',append=false}={}) {
     feed.insertAdjacentHTML('beforeend',button('Load more posts','more','','more'))
   }
   if (feed.matches('.feed')) $('.stepper').hidden = feed.querySelectorAll('.post,.more').length < 2
+}
+async function showPost(id) {
+  showDialog('POST','<div id="post-detail" aria-live="polite">Loading post…</div>')
+  const container = $('#post-detail')
+  try {
+    const {post,comments} = await api('post?'+new URLSearchParams({id}))
+    if (!dialog.open || !container.isConnected) return
+    const canSolve = state.me?.id === post.uid && post.tag === 'Help'
+    container.innerHTML = `<h2>${safe(post.title)}</h2>${post.solution?'<span class="tag">Solved</span>':''}
+      <p class="text">${safe(post.body)}</p>
+      <div class="post-links">
+        ${post.repo_url?`<a href="${safe(post.repo_url)}" target="_blank" rel="noopener noreferrer">Repository ↗</a>`:''}
+        ${post.demo_url?`<a href="${safe(post.demo_url)}" target="_blank" rel="noopener noreferrer">Live demo ↗</a>`:''}
+      </div>
+      ${post.snippet?`<div class="snippet">${button('Copy code','copy-code','','quiet')}<pre tabindex="0"><code>${safe(post.snippet)}</code></pre></div>`:''}
+      <section class="comments" aria-labelledby="comments-title">
+        <h3 id="comments-title">Comments</h3>
+        ${canSolve && post.solution?button('Mark as unsolved','unsolve',post.id,'quiet'):''}
+        ${comments.length?comments.map(comment=>`<article class="comment ${post.solution===comment.id?'accepted':''}">
+          ${post.solution===comment.id?'<span class="tag">Accepted answer</span>':''}
+          ${button(safe(comment.name)+'<small>@'+safe(comment.uid)+' · '+date(comment.created)+'</small>','profile',comment.uid,'author')}
+          <p class="text">${safe(comment.body)}</p>
+          ${canSolve && post.solution!==comment.id?button('Mark as solution','solve',comment.id,'text-button'):''}
+        </article>`).join(''):'<p class="muted">No comments yet.</p>'}
+        ${state.me?`<form data-form="comment" data-id="${safe(post.id)}"><label>Add a comment<textarea name="body" required maxlength="1500"></textarea></label>
+          <div class="error" role="alert"></div><button class="primary">Post comment</button></form>`:button('Sign in to comment','login','','quiet')}
+      </section>`
+    container.dataset.id = post.id
+  } catch (error) {
+    if (dialog.open && container.isConnected) container.textContent = error.message
+  }
 }
 async function refreshFollowBacks(revision=state.revision) {
   const container = $('#follow-backs')
@@ -160,9 +202,8 @@ async function refreshFollowBacks(revision=state.revision) {
 async function render() {
   const revision = ++state.revision
   renderChrome()
-  state.posts = new Map()
   const {view,id,me} = state
-  const titles = {profile:'Profile',thread:'Messages'}
+  const titles = {profile:'Profile',thread:'Messages',inbox:'Messages'}
   if (!me && view !== 'feed') {
     main.innerHTML = heading('> WORKSPACE',titles[view])+empty('Sign in to use this part of CODEMEDIA.'+ '<br>'+button('Sign in','login','','primary'))
     return
@@ -170,6 +211,7 @@ async function render() {
   try {
     if (view==='feed') {
       main.innerHTML = '<div class="home-head"><h1>Home</h1>'+tabs()+'</div><div id="follow-backs" hidden></div><div class="viewer"><section class="feed" tabindex="0" aria-label="Recent posts"><p class="muted">Loading posts…</p></section><div class="stepper" hidden aria-label="Move between posts">'+button('↑','previous','','step')+button('↓','next','','step')+'</div></div>'
+      $('.home-head').insertAdjacentHTML('afterend',feedTabs())
       $('.stepper button:first-child').setAttribute('aria-label','Previous post')
       $('.stepper button:last-child').setAttribute('aria-label','Next post')
       const feed = $('.feed')
@@ -188,11 +230,20 @@ async function render() {
           : `<p class="subtitle">${user.followers} followers · ${user.following_count} following</p>`}<div class="tabs">
         ${own?button('Edit profile','edit','','primary'):(user.blocked?'':button(user.following?'Unfollow':user.followed_by?'Follow back':'+ Follow',user.following?'unfollow':'follow',user.id)+(user.following&&user.followed_by?button('DM','message',user.id,'primary'):''))+button(user.blocked?'Unblock':'Block',user.blocked?'unblock':'block',user.id)}</div></section><section class="stack" id="profile-posts"></section>`
       await loadFeed($('#profile-posts'),revision,{user:user.id})
+    } else if (view==='inbox') {
+      const conversations = await api('inbox')
+      if (revision !== state.revision) return
+      main.innerHTML = heading('> MESSAGES','Inbox')+(conversations.length?`<ul class="inbox">${conversations.map(person=>
+        `<li>${button(avatar(person.name)+`<span class="inbox-person"><strong>${safe(person.name)}</strong><small>${person.sender===me.id?'You: ':''}${safe(person.body)}</small></span>
+          ${Number(person.unread)>0?`<span class="tag" aria-label="${Number(person.unread)} unread messages">${Number(person.unread)}</span>`:''}
+          <time class="muted">${date(person.created)}</time>`,'message',person.id,'inbox-entry')}</li>`).join('')}</ul>`
+        :empty('No conversations yet. Open someone’s profile to start a DM when you follow each other.'))
     } else if (view==='thread') {
       const [person,messages] = await Promise.all([api('profile?id='+encodeURIComponent(id)),api('messages?id='+encodeURIComponent(id))])
       if (revision !== state.revision) return
       main.innerHTML = `<section class="chat" aria-labelledby="chat-name">
         <header class="chat-header">
+          <button class="quiet" data-nav="inbox" aria-label="Back to inbox">←</button>
           ${avatar(person.name)}
           <div class="chat-person"><h1 id="chat-name">${safe(person.name)}</h1><small>@${safe(person.id)}</small></div>
           ${button('View profile','profile',id,'quiet')}
@@ -208,6 +259,7 @@ async function render() {
         </form>`:'<p class="chat-unavailable">You can send a DM once you both follow each other.</p>'}
       </section>`
       $('#thread').scrollTop = $('#thread').scrollHeight
+      markMessagesRead(id,messages)
     }
   } catch (error) {
     if (revision === state.revision) main.innerHTML = empty(safe(error.message)+ '<br>'+button('Try again','refresh'))
@@ -219,6 +271,10 @@ function bubble(m) {
     <p class="text">${safe(m.body)}</p>
     <small class="muted">${mine?'You':'@'+safe(m.sender)} · ${date(m.created)}</small>
   </div>`
+}
+function markMessagesRead(peer,messages) {
+  const incoming = messages.findLast(message=>message.sender===peer)
+  if (incoming) api('read-messages',{peer,id:incoming.id}).catch(error=>notice(error.message))
 }
 document.addEventListener('click',async event=>{
   const el = event.target.closest('button')
@@ -237,13 +293,18 @@ document.addEventListener('click',async event=>{
         state.me = null
         nav('feed')
       }
+    } else if (action==='source') {
+      if (id==='following' && !state.me) { auth(); return }
+      state.following = id==='following'
+      render()
     } else if (action==='filter') {
       state.tag = id
       render()
     } else if (action==='refresh') render()
-    else if (action==='read') {
-      const post = state.posts.get(id)
-      if (post) showDialog('POST','<h2>'+safe(post.title)+'</h2><p class="text">'+safe(post.body)+'</p>')
+    else if (action==='read') await showPost(id)
+    else if (action==='copy-code') {
+      await navigator.clipboard.writeText(el.parentElement.querySelector('code').textContent)
+      el.textContent = 'Copied'
     } else if (action==='previous' || action==='next') movePost(action==='next'?1:-1)
     else if (action==='more') {
       el.disabled = true
@@ -253,6 +314,21 @@ document.addEventListener('click',async event=>{
     else if (action==='compose') compose()
     else if (action==='edit') profileEditor()
     else if (action==='connections') await showConnections(id)
+    else if (action==='solve' || action==='unsolve') {
+      const detail = $('#post-detail')
+      const post = detail.dataset.id
+      const comment = action==='solve'?id:''
+      el.disabled = true
+      try {
+        await api('solution',{id:post,comment})
+        const card = main.querySelector(`[data-action="read"][data-id="${CSS.escape(post)}"]`)?.closest('.post')
+        if (card) {
+          const tag = card.querySelector('.tag')
+          tag.textContent = '# Help'+(comment?' · Solved':'')
+        }
+        if (dialog.open && detail.isConnected) await showPost(post)
+      } finally {el.disabled = false}
+    }
     else if (action==='profile' || action==='message') {
       if (dialog.open) dialog.close()
       nav(action==='profile'?'profile':'thread',id)
@@ -290,7 +366,10 @@ document.addEventListener('submit',async event=>{
   const errorBox = form.querySelector('.error')
   if (errorBox) errorBox.textContent = ''
   try {
-    if (action==='posts') {
+    if (action==='comment') {
+      await api('comments',{id:form.dataset.id,body:data.get('body')})
+      if (dialog.open && form.isConnected) await showPost(form.dataset.id)
+    } else if (action==='posts') {
       await api('posts',data)
       dialog.close()
       state.tag = 'All'
@@ -314,6 +393,7 @@ document.addEventListener('submit',async event=>{
         thread.querySelector('.chat-empty')?.remove()
         thread.insertAdjacentHTML('beforeend',messages.filter(message=>!seen.has(message.id)).map(bubble).join(''))
         thread.scrollTop = thread.scrollHeight
+        markMessagesRead(id,messages)
       } catch {
         errorBox.textContent = 'Message sent. Refresh the conversation to see it.'
       }
@@ -330,6 +410,12 @@ document.addEventListener('submit',async event=>{
     if (errorBox) errorBox.textContent = error.message
     else notice(error.message)
   } finally {submit.disabled=false}
+})
+document.addEventListener('change',event=>{
+  const tag = event.target.closest('[data-form="posts"] select[name="tag"]')
+  if (!tag) return
+  const links = tag.form.querySelector('.project-links')
+  links.hidden = links.disabled = !['Project','Showcase'].includes(tag.value)
 })
 function movePost(direction) {
   const feed = $('.feed')

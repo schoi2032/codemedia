@@ -5,6 +5,18 @@ export function openDatabase(filename) {
   const db = new DatabaseSync(filename)
   db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;')
   db.exec(readFileSync('drizzle/0001_initial.sql','utf8'))
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    if (db.prepare('PRAGMA user_version').get().user_version < 1) {
+      db.exec(readFileSync('drizzle/0002_community.sql','utf8'))
+      db.exec('PRAGMA user_version=1')
+    }
+    db.exec('COMMIT')
+  } catch (error) {
+    db.exec('ROLLBACK')
+    db.close()
+    throw error
+  }
   return {
     close: () => db.close(),
     prepare(sql) {

@@ -19,6 +19,15 @@ function field(value,max,min=0) {
   if (content.length < min || content.length > max) fail('Check the length of your entries.')
   return content
 }
+function link(value) {
+  const content = field(value,2000)
+  if (!content) return null
+  try {
+    const url = new URL(content)
+    if (['http:','https:'].includes(url.protocol) && !url.username && !url.password) return url.href
+  } catch {}
+  fail('Use a valid http or https link.')
+}
 const headers = {'X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','Cache-Control':'no-store'}
 const json = (data,status=200,extra={}) => Response.json(data,{status,headers:{...headers,...extra}})
 
@@ -92,17 +101,21 @@ export default {
         return env.bearerSessions ? json({}) : json({},200,{'Set-Cookie':cookie('',0)})
       }
       const blocked = 'EXISTS (SELECT 1 FROM blocks WHERE (uid=? AND target=?) OR (uid=? AND target=?))'
+      const visiblePost = 'NOT EXISTS (SELECT 1 FROM blocks WHERE (uid=? AND target=p.uid) OR (uid=p.uid AND target=?))'
       if (path === '/api/feed' && !write) {
         const tag = url.searchParams.get('tag')
         const uid = me?.id || ''
         const before = Number(url.searchParams.get('before') || now+1)
         const cursor = url.searchParams.get('cursor') || ''
-        const results = await rows(`SELECT p.id,p.uid,p.title,p.body,p.tag,p.created,p.mime,u.name
-          FROM posts p JOIN users u ON u.id=p.uid
+        const following = url.searchParams.get('following') === '1'
+        if (following && !me) fail('Sign in to see posts from people you follow.',401)
+        const results = await rows(`SELECT p.id,p.uid,p.title,p.body,p.tag,p.created,p.mime,u.name,s.comment_id AS solution
+          FROM posts p JOIN users u ON u.id=p.uid LEFT JOIN post_solutions s ON s.post_id=p.id
           WHERE (p.created,p.id)<(?,?)
           AND (?='' OR p.tag=?) AND (?='' OR p.uid=?)
-          AND NOT EXISTS (SELECT 1 FROM blocks WHERE (uid=? AND target=p.uid) OR (uid=p.uid AND target=?))
-          ORDER BY p.created DESC,p.id DESC LIMIT 12`,before,cursor,tag||'',tag||'',url.searchParams.get('user')||'',url.searchParams.get('user')||'',uid,uid)
+          AND (?=0 OR EXISTS (SELECT 1 FROM follows WHERE uid=? AND target=p.uid))
+          AND ${visiblePost}
+          ORDER BY p.created DESC,p.id DESC LIMIT 12`,before,cursor,tag||'',tag||'',url.searchParams.get('user')||'',url.searchParams.get('user')||'',Number(following),uid,uid,uid)
         return json(results)
       }
       if (path.startsWith('/api/image/') && !write) {
@@ -111,7 +124,35 @@ export default {
         if (!image?.mime) fail('Image unavailable.',404)
         return new Response(new Uint8Array(image.img),{headers:{...headers,'Content-Type':image.mime}})
       }
+      if (path === '/api/post' && !write) {
+        const id = field(url.searchParams.get('id'),36,1)
+        const uid = me?.id || ''
+        const post = await sql(`SELECT p.id,p.uid,p.title,p.body,p.tag,p.repo_url,p.demo_url,p.snippet,s.comment_id AS solution
+          FROM posts p LEFT JOIN post_solutions s ON s.post_id=p.id WHERE p.id=? AND ${visiblePost}`,id,uid,uid).first()
+        if (!post) fail('Post unavailable.',404)
+        const comments = await rows(`SELECT c.id,c.uid,c.body,c.created,u.name FROM post_comments c JOIN users u ON u.id=c.uid
+          WHERE c.post_id=? AND NOT EXISTS (SELECT 1 FROM blocks WHERE (uid=? AND target=c.uid) OR (uid=c.uid AND target=?))
+          ORDER BY CASE WHEN c.id=(SELECT comment_id FROM post_solutions WHERE post_id=c.post_id) THEN 0 ELSE 1 END,c.created,c.id`,id,uid,uid)
+        return json({post,comments})
+      }
       if (!me) fail('Sign in to continue.',401)
+      if (path === '/api/inbox' && !write) {
+        return json(await rows(`WITH conversation AS (
+          SELECT id,recipient AS peer,sender,body,created FROM messages WHERE sender=?
+          UNION ALL
+          SELECT id,sender AS peer,sender,body,created FROM messages WHERE recipient=?
+        ), latest AS (
+          SELECT *,ROW_NUMBER() OVER (PARTITION BY peer ORDER BY created DESC,id DESC) AS position FROM conversation
+        )
+        SELECT u.id,u.name,m.sender,m.body,m.created,(
+          SELECT COUNT(*) FROM messages incoming
+          WHERE incoming.sender=u.id AND incoming.recipient=?
+          AND (r.message_id IS NULL OR (incoming.created,incoming.id)>(r.created,r.message_id))
+        ) AS unread FROM latest m JOIN users u ON u.id=m.peer
+        LEFT JOIN message_reads r ON r.uid=? AND r.peer=u.id
+        WHERE m.position=1 AND NOT EXISTS (SELECT 1 FROM blocks WHERE (uid=? AND target=u.id) OR (uid=u.id AND target=?))
+        ORDER BY m.created DESC,m.id DESC`,me.id,me.id,me.id,me.id,me.id,me.id))
+      }
       if (path === '/api/profile' && !write) {
         const id = url.searchParams.get('id') || me.id
         const user = await sql(`SELECT id,name,bio,(SELECT COUNT(*) FROM follows WHERE target=users.id) followers,
@@ -166,10 +207,49 @@ export default {
           if (/^52494646........57454250/.test(signature)) mime = 'image/webp'
           if (!mime) fail('Use a PNG, JPEG, or WebP image.')
         }
-        await sql('INSERT INTO posts VALUES (?,?,?,?,?,?,?,?)',crypto.randomUUID(),me.id,title,body,tag,mime,img,now).run()
+        const project = ['Project','Showcase'].includes(tag)
+        const rawSnippet = form.get('snippet')
+        if (rawSnippet != null && typeof rawSnippet !== 'string') fail('Paste your code as text.')
+        const snippet = rawSnippet?.replaceAll('\r\n','\n') || ''
+        if (snippet.length > 6000) fail('Use a code snippet up to 6,000 characters.')
+        await sql('INSERT INTO posts (id,uid,title,body,tag,mime,img,created,repo_url,demo_url,snippet) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+          crypto.randomUUID(),me.id,title,body,tag,mime,img,now,project?link(form.get('repo_url')):null,
+          project?link(form.get('demo_url')):null,snippet.trim()?snippet:null).run()
         return json({},201)
       }
       const data = (await read(12000)) || {}
+      if (path === '/api/read-messages') {
+        const peer = field(data.peer,24,3)
+        await sql(`INSERT INTO message_reads (uid,peer,created,message_id)
+          SELECT recipient,sender,created,id FROM messages WHERE recipient=? AND sender=? AND id=?
+          ON CONFLICT (uid,peer) DO UPDATE SET created=excluded.created,message_id=excluded.message_id
+          WHERE (excluded.created,excluded.message_id)>(message_reads.created,message_reads.message_id)`,
+          me.id,peer,field(data.id,36,1)).run()
+        return json({})
+      }
+      if (path === '/api/comments') {
+        const result = await sql(`INSERT INTO post_comments (id,post_id,uid,body,created)
+          SELECT CAST(? AS TEXT),p.id,CAST(? AS TEXT),CAST(? AS TEXT),CAST(? AS BIGINT) FROM posts p
+          WHERE p.id=? AND ${visiblePost} RETURNING id`,crypto.randomUUID(),me.id,field(data.body,1500,1),now,
+          field(data.id,36,1),me.id,me.id).first()
+        if (!result) fail('Post unavailable.',404)
+        return json({},201)
+      }
+      if (path === '/api/solution') {
+        const id = field(data.id,36,1)
+        const comment = field(data.comment,36)
+        if (comment) {
+          const result = await sql(`INSERT INTO post_solutions (post_id,comment_id)
+            SELECT p.id,c.id FROM posts p JOIN post_comments c ON c.post_id=p.id
+            WHERE p.id=? AND p.uid=? AND p.tag='Help' AND c.id=?
+            AND NOT EXISTS (SELECT 1 FROM blocks WHERE (uid=? AND target=c.uid) OR (uid=c.uid AND target=?))
+            ON CONFLICT (post_id) DO UPDATE SET comment_id=excluded.comment_id RETURNING post_id`,id,me.id,comment,me.id,me.id).first()
+          if (!result) fail('This comment cannot be marked as the solution.',403)
+        } else {
+          await sql(`DELETE FROM post_solutions WHERE post_id IN (SELECT id FROM posts WHERE id=? AND uid=? AND tag='Help')`,id,me.id).run()
+        }
+        return json({})
+      }
       if (path === '/api/profile') {
         await sql('UPDATE users SET name=?,bio=? WHERE id=?',field(data.name,48,1),field(data.bio,500),me.id).run()
         return json({})
