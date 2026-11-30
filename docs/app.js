@@ -191,9 +191,22 @@ async function render() {
     } else if (view==='thread') {
       const [person,messages] = await Promise.all([api('profile?id='+encodeURIComponent(id)),api('messages?id='+encodeURIComponent(id))])
       if (revision !== state.revision) return
-      main.innerHTML = heading('> MESSAGES',safe(person.name),'@'+safe(person.id))+button('Back to profile','profile',id)+
-        `<div id="thread" class="thread stack" aria-label="Conversation">${messages.length===100?button('Load earlier messages','older',messages[0].id):''}${messages.map(bubble).join('') || empty('No messages yet.')}</div>${person.following&&person.followed_by&&!person.blocked?`<form data-form="message">
-        <label>Message<textarea name="body" required maxlength="2000"></textarea></label><div class="error" role="alert"></div><button class="primary">Send message</button></form>`:empty('You can send a DM once you both follow each other.')}`
+      main.innerHTML = `<section class="chat" aria-labelledby="chat-name">
+        <header class="chat-header">
+          ${avatar(person.name)}
+          <div class="chat-person"><h1 id="chat-name">${safe(person.name)}</h1><small>@${safe(person.id)}</small></div>
+          ${button('View profile','profile',id,'quiet')}
+        </header>
+        <div id="thread" class="thread" aria-label="Conversation" tabindex="0">
+          ${messages.length===100?button('Load earlier messages','older',messages[0].id,'quiet chat-older'):''}
+          ${messages.map(bubble).join('') || '<p class="chat-empty">No messages yet.</p>'}
+        </div>
+        ${person.following&&person.followed_by&&!person.blocked?`<form class="chat-composer" data-form="message">
+          <textarea name="body" aria-label="Message" placeholder="Write a message…" rows="2" required maxlength="2000"></textarea>
+          <button class="primary">Send</button>
+          <div class="error" role="alert"></div>
+        </form>`:'<p class="chat-unavailable">You can send a DM once you both follow each other.</p>'}
+      </section>`
       $('#thread').scrollTop = $('#thread').scrollHeight
     }
   } catch (error) {
@@ -201,7 +214,11 @@ async function render() {
   }
 }
 function bubble(m) {
-  return `<div class="bubble ${m.sender===state.me.id?'mine':''}" data-created="${m.created}" data-mid="${safe(m.id)}"><small class="muted">@${safe(m.sender)} · ${date(m.created)}</small><p class="text">${safe(m.body)}</p></div>`
+  const mine = m.sender === state.me.id
+  return `<div class="bubble ${mine?'mine':''}" data-created="${m.created}" data-mid="${safe(m.id)}">
+    <p class="text">${safe(m.body)}</p>
+    <small class="muted">${mine?'You':'@'+safe(m.sender)} · ${date(m.created)}</small>
+  </div>`
 }
 document.addEventListener('click',async event=>{
   const el = event.target.closest('button')
@@ -256,7 +273,7 @@ document.addEventListener('click',async event=>{
       if (!thread.isConnected || !el.isConnected) return
       el.remove()
       thread.insertAdjacentHTML('afterbegin',earlier.map(bubble).join(''))
-      if (earlier.length===100) thread.insertAdjacentHTML('afterbegin',button('Load earlier messages','older',earlier[0].id))
+      if (earlier.length===100) thread.insertAdjacentHTML('afterbegin',button('Load earlier messages','older',earlier[0].id,'quiet chat-older'))
       first.scrollIntoView({block:'nearest'})
     }
   } catch (error) { notice(error.message) }
