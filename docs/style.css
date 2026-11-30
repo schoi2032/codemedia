@@ -93,3 +93,14 @@
   .feed{height:calc(100dvh - 268px)}
   #follow-backs:not([hidden])+.viewer .feed{height:calc(100dvh - 304px)}
 }
+
+.hashtags,.post-tools{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.hashtags .pill{color:var(--green);background:var(--rail);border:1px solid var(--edge);border-radius:6px;padding:4px 7px;overflow-wrap:anywhere}
+.hashtags .pill:hover{text-decoration:underline}
+.post-search{grid-template-columns:minmax(0,1fr) minmax(100px,auto) auto auto;align-items:end;margin-bottom:16px}
+.search-solved{display:flex;align-items:center;align-self:center}
+.search-solved input{width:auto}
+.post-results .post-stage{min-height:250px}
+@media(max-width:620px){
+  .post-search{grid-template-columns:minmax(0,1fr) auto}
+}

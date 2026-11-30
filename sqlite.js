@@ -7,9 +7,14 @@ export function openDatabase(filename) {
   db.exec(readFileSync('drizzle/0001_initial.sql','utf8'))
   db.exec('BEGIN IMMEDIATE')
   try {
-    if (db.prepare('PRAGMA user_version').get().user_version < 1) {
+    const version = db.prepare('PRAGMA user_version').get().user_version
+    if (version < 1) {
       db.exec(readFileSync('drizzle/0002_community.sql','utf8'))
       db.exec('PRAGMA user_version=1')
+    }
+    if (version < 2) {
+      db.exec(readFileSync('drizzle/0003_search_and_bookmarks.sql','utf8'))
+      db.exec('PRAGMA user_version=2')
     }
     db.exec('COMMIT')
   } catch (error) {

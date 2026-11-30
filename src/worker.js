@@ -28,6 +28,15 @@ function link(value) {
   } catch {}
   fail('Use a valid http or https link.')
 }
+function hashtags(value) {
+  const entries = field(value,240).toLowerCase().split(/[\s,]+/).filter(Boolean).map(tag=>tag.replace(/^#/,''))
+  const unique = [...new Set(entries)]
+  if (unique.length > 8 || unique.some(tag=>!/^[a-z0-9][a-z0-9-]{0,23}$/.test(tag))) {
+    fail('Use up to 8 hashtags, each up to 24 letters, numbers, or hyphens.')
+  }
+  return unique.join(' ')
+}
+const searchPattern = value => '%'+value.replace(/[!%_]/g,'!$&')+'%'
 const headers = {'X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','Cache-Control':'no-store'}
 const json = (data,status=200,extra={}) => Response.json(data,{status,headers:{...headers,...extra}})
 
@@ -108,14 +117,24 @@ export default {
         const before = Number(url.searchParams.get('before') || now+1)
         const cursor = url.searchParams.get('cursor') || ''
         const following = url.searchParams.get('following') === '1'
-        if (following && !me) fail('Sign in to see posts from people you follow.',401)
-        const results = await rows(`SELECT p.id,p.uid,p.title,p.body,p.tag,p.created,p.mime,u.name,s.comment_id AS solution
+        const saved = url.searchParams.get('saved') === '1'
+        if ((following || saved) && !me) fail('Sign in to continue.',401)
+        const query = field(url.searchParams.get('q'),100)
+        const hashtag = field(url.searchParams.get('hashtag'),24).toLowerCase()
+        if (hashtag && !/^[a-z0-9][a-z0-9-]*$/.test(hashtag)) fail('Invalid hashtag.')
+        const pattern = searchPattern(query)
+        const results = await rows(`SELECT p.id,p.uid,p.title,p.body,p.tag,p.created,p.mime,p.hashtags,u.name,s.comment_id AS solution
           FROM posts p JOIN users u ON u.id=p.uid LEFT JOIN post_solutions s ON s.post_id=p.id
           WHERE (p.created,p.id)<(?,?)
           AND (?='' OR p.tag=?) AND (?='' OR p.uid=?)
           AND (?=0 OR EXISTS (SELECT 1 FROM follows WHERE uid=? AND target=p.uid))
+          AND (?=0 OR EXISTS (SELECT 1 FROM bookmarks WHERE uid=? AND post_id=p.id))
+          AND (?=0 OR s.comment_id IS NOT NULL)
+          AND (?='' OR LOWER(p.title) LIKE LOWER(?) ESCAPE '!' OR LOWER(p.body) LIKE LOWER(?) ESCAPE '!')
+          AND (?='' OR (' ' || p.hashtags || ' ') LIKE ?)
           AND ${visiblePost}
-          ORDER BY p.created DESC,p.id DESC LIMIT 12`,before,cursor,tag||'',tag||'',url.searchParams.get('user')||'',url.searchParams.get('user')||'',Number(following),uid,uid,uid)
+          ORDER BY p.created DESC,p.id DESC LIMIT 12`,before,cursor,tag||'',tag||'',url.searchParams.get('user')||'',url.searchParams.get('user')||'',
+          Number(following),uid,Number(saved),uid,Number(url.searchParams.get('solved')==='1'),query,pattern,pattern,hashtag,'% '+hashtag+' %',uid,uid)
         return json(results)
       }
       if (path.startsWith('/api/image/') && !write) {
@@ -127,8 +146,9 @@ export default {
       if (path === '/api/post' && !write) {
         const id = field(url.searchParams.get('id'),36,1)
         const uid = me?.id || ''
-        const post = await sql(`SELECT p.id,p.uid,p.title,p.body,p.tag,p.repo_url,p.demo_url,p.snippet,s.comment_id AS solution
-          FROM posts p LEFT JOIN post_solutions s ON s.post_id=p.id WHERE p.id=? AND ${visiblePost}`,id,uid,uid).first()
+        const post = await sql(`SELECT p.id,p.uid,p.title,p.body,p.tag,p.repo_url,p.demo_url,p.snippet,p.hashtags,s.comment_id AS solution,
+          EXISTS (SELECT 1 FROM bookmarks WHERE uid=? AND post_id=p.id) AS saved
+          FROM posts p LEFT JOIN post_solutions s ON s.post_id=p.id WHERE p.id=? AND ${visiblePost}`,uid,id,uid,uid).first()
         if (!post) fail('Post unavailable.',404)
         const comments = await rows(`SELECT c.id,c.uid,c.body,c.created,u.name FROM post_comments c JOIN users u ON u.id=c.uid
           WHERE c.post_id=? AND NOT EXISTS (SELECT 1 FROM blocks WHERE (uid=? AND target=c.uid) OR (uid=c.uid AND target=?))
@@ -189,11 +209,15 @@ export default {
           AND (created,id)<(?,?) ORDER BY created DESC,id DESC LIMIT 100`,me.id,id,id,me.id,before,url.searchParams.get('cursor') || '')).reverse())
       }
       if (!write) fail('Page unavailable.',404)
-      if (path === '/api/posts') {
+      if (path === '/api/posts' || path === '/api/edit-post') {
         const form = await read(1600000,true)
         const title = field(form.get('title'),100,1)
         const body = field(form.get('body'),3000,1)
-        const tag = form.get('tag')
+        const editing = path === '/api/edit-post'
+        const id = editing ? field(form.get('id'),36,1) : crypto.randomUUID()
+        const existing = editing && await sql('SELECT tag FROM posts WHERE id=? AND uid=?',id,me.id).first()
+        if (editing && !existing) fail('Post unavailable.',404)
+        const tag = editing ? existing.tag : form.get('tag')
         if (!tags.includes(tag)) fail('Select a post tag.')
         const file = form.get('image')
         let mime = null, img = null
@@ -212,12 +236,33 @@ export default {
         if (rawSnippet != null && typeof rawSnippet !== 'string') fail('Paste your code as text.')
         const snippet = rawSnippet?.replaceAll('\r\n','\n') || ''
         if (snippet.length > 6000) fail('Use a code snippet up to 6,000 characters.')
-        await sql('INSERT INTO posts (id,uid,title,body,tag,mime,img,created,repo_url,demo_url,snippet) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-          crypto.randomUUID(),me.id,title,body,tag,mime,img,now,project?link(form.get('repo_url')):null,
-          project?link(form.get('demo_url')):null,snippet.trim()?snippet:null).run()
+        const details = [project?link(form.get('repo_url')):null,project?link(form.get('demo_url')):null,snippet.trim()?snippet:null,hashtags(form.get('hashtags'))]
+        if (editing) {
+          const result = await sql(`UPDATE posts SET title=?,body=?,repo_url=?,demo_url=?,snippet=?,hashtags=?,
+            mime=COALESCE(?,mime),img=COALESCE(?,img) WHERE id=? AND uid=? RETURNING id`,title,body,...details,mime,img,id,me.id).first()
+          if (!result) fail('Post unavailable.',404)
+          return json({})
+        }
+        await sql('INSERT INTO posts (id,uid,title,body,tag,mime,img,created,repo_url,demo_url,snippet,hashtags) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+          id,me.id,title,body,tag,mime,img,now,...details).run()
         return json({},201)
       }
       const data = (await read(12000)) || {}
+      if (path === '/api/bookmark') {
+        const id = field(data.id,36,1)
+        if (data.enabled === true) {
+          await sql(`INSERT INTO bookmarks (uid,post_id) SELECT CAST(? AS TEXT),p.id FROM posts p
+            WHERE p.id=? AND ${visiblePost} ON CONFLICT DO NOTHING`,me.id,id,me.id,me.id).run()
+        } else await sql('DELETE FROM bookmarks WHERE uid=? AND post_id=?',me.id,id).run()
+        return json({})
+      }
+      if (path === '/api/edit-comment') {
+        const result = await sql(`UPDATE post_comments SET body=? WHERE id=? AND uid=?
+          AND EXISTS (SELECT 1 FROM posts p WHERE p.id=post_comments.post_id AND ${visiblePost}) RETURNING id`,
+          field(data.body,1500,1),field(data.id,36,1),me.id,me.id,me.id).first()
+        if (!result) fail('Comment unavailable.',404)
+        return json({})
+      }
       if (path === '/api/read-messages') {
         const peer = field(data.peer,24,3)
         await sql(`INSERT INTO message_reads (uid,peer,created,message_id)

@@ -1,0 +1,7 @@
+ALTER TABLE posts ADD COLUMN hashtags TEXT NOT NULL DEFAULT '';
+
+CREATE TABLE bookmarks (
+  uid TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  post_id TEXT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+  PRIMARY KEY (uid,post_id)
+);

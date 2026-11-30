@@ -55,17 +55,23 @@ function auth(register=false) {
     ${register?button('Already have an account? Sign in','login'):button('Create an account','register')}
   </form>`)
 }
-function compose() {
-  showDialog('NEW POST',`<h2>New post</h2><form data-form="posts"><label>Title<input name="title" required maxlength="100"></label>
-    <label>Tag<select name="tag">${filters.slice(1).map(tag=>'<option>'+tag+'</option>').join('')}</select></label>
-    <label>Description<textarea name="body" required maxlength="3000"></textarea></label>
-    <fieldset class="project-links"><legend>Project links (optional)</legend>
-      <label>Repository<input type="url" name="repo_url" maxlength="2000" placeholder="https://github.com/…"></label>
-      <label>Live demo<input type="url" name="demo_url" maxlength="2000" placeholder="https://…"></label>
+function compose(post) {
+  const title = post?'Edit post':'New post'
+  const project = !post || ['Project','Showcase'].includes(post.tag)
+  showDialog(title.toUpperCase(),`<h2>${title}</h2><form data-form="${post?'edit-post':'posts'}">
+    ${post?`<input type="hidden" name="id" value="${safe(post.id)}"><p class="muted">${safe(post.tag)}</p>`:''}
+    <label>Title<input name="title" required maxlength="100" value="${safe(post?.title)}"></label>
+    ${post?'':`<label>Tag<select name="tag">${filters.slice(1).map(tag=>'<option>'+tag+'</option>').join('')}</select></label>`}
+    <label>Description<textarea name="body" required maxlength="3000">\n${safe(post?.body)}</textarea></label>
+    <label>Hashtags (optional)<input name="hashtags" maxlength="240" value="${safe(post?.hashtags)}" placeholder="#javascript #web-dev"><small>Up to 8, separated by spaces or commas.</small></label>
+    <fieldset class="project-links" ${project?'':'hidden disabled'}><legend>Project links (optional)</legend>
+      <label>Repository<input type="url" name="repo_url" maxlength="2000" placeholder="https://github.com/…" value="${safe(post?.repo_url)}"></label>
+      <label>Live demo<input type="url" name="demo_url" maxlength="2000" placeholder="https://…" value="${safe(post?.demo_url)}"></label>
     </fieldset>
-    <label>Code snippet (optional)<textarea class="code-input" name="snippet" spellcheck="false" maxlength="6000"></textarea></label>
-    <label>Image · optional · up to 1.5 MB<input name="image" type="file" accept="image/png,image/jpeg,image/webp"></label>
-    <div class="error" role="alert"></div><button class="primary">Publish post</button></form>`)
+    <label>Code snippet (optional)<textarea class="code-input" name="snippet" spellcheck="false" maxlength="6000">\n${safe(post?.snippet)}</textarea></label>
+    <label>${post?'Replace image':'Image'} · optional · up to 1.5 MB<input name="image" type="file" accept="image/png,image/jpeg,image/webp"></label>
+    <div class="error" role="alert"></div><button class="primary">${post?'Save changes':'Publish post'}</button>
+    ${post?button('Cancel','read',post.id,'quiet'):''}</form>`)
 }
 function profileEditor() {
   showDialog('EDIT PROFILE',`<h2>Edit profile</h2><form data-form="profile">
@@ -89,11 +95,13 @@ async function showConnections(list) {
   }
 }
 function route() {
-  const [view,id] = location.hash.slice(1).split('/')
-  state.view = ['profile','thread','inbox'].includes(view) ? view : 'feed'
+  const [path,query] = location.hash.slice(1).split('?')
+  const [view,id] = path.split('/')
+  state.view = ['profile','thread','inbox','search','bookmarks'].includes(view) ? view : 'feed'
   state.id = /^[a-z0-9_]{3,24}$/.test(id || '') ? id : ''
   state.tag = 'All'
   state.following = false
+  state.search = new URLSearchParams(query)
   render()
 }
 function nav(view,id='') {
@@ -122,9 +130,15 @@ function postMarkup(post) {
   return `<article class="post"><div class="post-stage ${image?'has-media':'text-post'}">
     <span class="tag ${safe(post.tag)}"># ${safe(post.tag)}${post.solution?' · Solved':''}</span>${image||'<span class="prompt" aria-hidden="true">&gt;_</span>'}
     <div class="post-copy"><h2>${safe(post.title)}</h2><p>${safe(preview)}</p>
+    ${hashtagLinks(post.hashtags,3)}
     ${button('View post &amp; comments','read',post.id,'text-button')}</div></div>
     <footer class="post-header">${button(author,'profile',post.uid,'author')}
     ${own?button('Delete','delete',post.id,'text-button'):''}</footer></article>`
+}
+function hashtagLinks(tags,limit=8) {
+  if (!tags) return ''
+  return `<div class="hashtags">${tags.split(' ').slice(0,limit).map(tag=>
+    `<a class="pill" href="#search?${new URLSearchParams({q:'#'+tag})}" data-hashtag>#${safe(tag)}</a>`).join('')}</div>`
 }
 function tabs() {
   return '<div class="tabs" aria-label="Filter by tag">'+filters.map(tag=>button(tag,'filter',tag,state.tag===tag?'active':'')).join('')+'</div>'
@@ -138,6 +152,15 @@ function feedTabs() {
 async function loadFeed(feed,revision,{user='',append=false}={}) {
   const query = new URLSearchParams({tag:state.tag==='All'?'':state.tag,user})
   if (state.view==='feed' && state.following) query.set('following','1')
+  if (state.view==='bookmarks') query.set('saved','1')
+  if (state.view==='search') {
+    const text = (state.search.get('q') || '').trim().slice(0,100)
+    if (/^#[a-z0-9][a-z0-9-]{0,23}$/i.test(text)) query.set('hashtag',text.slice(1))
+    else if (text) query.set('q',text)
+    const tag = state.search.get('tag')
+    if (filters.slice(1).includes(tag)) query.set('tag',tag)
+    if (state.search.get('solved')==='1') query.set('solved','1')
+  }
   if (append) {
     query.set('before',feed.dataset.before)
     query.set('cursor',feed.dataset.cursor)
@@ -147,7 +170,10 @@ async function loadFeed(feed,revision,{user='',append=false}={}) {
   const markup = posts.map(postMarkup).join('')
   if (append) feed.querySelector('.more')?.remove()
   if (append) feed.insertAdjacentHTML('beforeend',markup)
-  else feed.innerHTML = markup || empty(state.view==='feed' && state.following?'No matching posts from people you follow yet.':'No posts here yet.')
+  else {
+    const emptyMessage = {search:'No matching posts.',bookmarks:'No saved posts yet.'}
+    feed.innerHTML = markup || empty(emptyMessage[state.view] || (state.following?'No matching posts from people you follow yet.':'No posts here yet.'))
+  }
   if (posts.length===12) {
     const last = posts.at(-1)
     feed.dataset.before = last.created
@@ -163,8 +189,15 @@ async function showPost(id) {
     const {post,comments} = await api('post?'+new URLSearchParams({id}))
     if (!dialog.open || !container.isConnected) return
     const canSolve = state.me?.id === post.uid && post.tag === 'Help'
+    const own = state.me?.id === post.uid
     container.innerHTML = `<h2>${safe(post.title)}</h2>${post.solution?'<span class="tag">Solved</span>':''}
+      <div class="post-tools">
+        ${button(post.saved?'Remove bookmark':'Bookmark','bookmark',post.id,'quiet')}
+        ${own?button('Edit post','edit-post',post.id,'quiet'):''}
+        <span class="error" role="alert"></span>
+      </div>
       <p class="text">${safe(post.body)}</p>
+      ${hashtagLinks(post.hashtags)}
       <div class="post-links">
         ${post.repo_url?`<a href="${safe(post.repo_url)}" target="_blank" rel="noopener noreferrer">Repository ↗</a>`:''}
         ${post.demo_url?`<a href="${safe(post.demo_url)}" target="_blank" rel="noopener noreferrer">Live demo ↗</a>`:''}
@@ -177,12 +210,14 @@ async function showPost(id) {
           ${post.solution===comment.id?'<span class="tag">Accepted answer</span>':''}
           ${button(safe(comment.name)+'<small>@'+safe(comment.uid)+' · '+date(comment.created)+'</small>','profile',comment.uid,'author')}
           <p class="text">${safe(comment.body)}</p>
+          ${state.me?.id===comment.uid?button('Edit comment','edit-comment',comment.id,'text-button'):''}
           ${canSolve && post.solution!==comment.id?button('Mark as solution','solve',comment.id,'text-button'):''}
         </article>`).join(''):'<p class="muted">No comments yet.</p>'}
         ${state.me?`<form data-form="comment" data-id="${safe(post.id)}"><label>Add a comment<textarea name="body" required maxlength="1500"></textarea></label>
           <div class="error" role="alert"></div><button class="primary">Post comment</button></form>`:button('Sign in to comment','login','','quiet')}
       </section>`
     container.dataset.id = post.id
+    container.post = post
   } catch (error) {
     if (dialog.open && container.isConnected) container.textContent = error.message
   }
@@ -203,8 +238,8 @@ async function render() {
   const revision = ++state.revision
   renderChrome()
   const {view,id,me} = state
-  const titles = {profile:'Profile',thread:'Messages',inbox:'Messages'}
-  if (!me && view !== 'feed') {
+  const titles = {profile:'Profile',thread:'Messages',inbox:'Messages',bookmarks:'Saved posts'}
+  if (!me && !['feed','search'].includes(view)) {
     main.innerHTML = heading('> WORKSPACE',titles[view])+empty('Sign in to use this part of CODEMEDIA.'+ '<br>'+button('Sign in','login','','primary'))
     return
   }
@@ -220,6 +255,17 @@ async function render() {
         if (more && !more.disabled && more.getBoundingClientRect().top <= feed.getBoundingClientRect().bottom + 30) more.click()
       },{passive:true})
       await Promise.all([loadFeed(feed,revision),refreshFollowBacks(revision).catch(error=>notice(error.message))])
+    } else if (view==='search' || view==='bookmarks') {
+      const search = view==='search'
+      const text = (state.search.get('q') || '').slice(0,100)
+      const selectedTag = state.search.get('tag')
+      main.innerHTML = heading('> WORKSPACE',search?'Search posts':'Saved posts')+(search?`<form class="post-search" data-form="search">
+        <label>Search posts<input type="search" name="q" value="${safe(text)}" maxlength="100" placeholder="Search words or #hashtags"></label>
+        <label>Category<select name="tag"><option value="">All categories</option>${filters.slice(1).map(tag=>`<option ${tag===selectedTag?'selected':''}>${tag}</option>`).join('')}</select></label>
+        <label class="search-solved"><input type="checkbox" name="solved" value="1" ${state.search.get('solved')==='1'?'checked':''}> Solved only</label>
+        <button class="primary">Search</button>
+      </form>`:'')+'<section class="stack post-results" id="post-results" aria-label="Posts"><p class="muted">Loading posts…</p></section>'
+      await loadFeed($('#post-results'),revision)
     } else if (view==='profile') {
       const user = await api('profile?id='+encodeURIComponent(id))
       if (revision !== state.revision) return
@@ -277,6 +323,7 @@ function markMessagesRead(peer,messages) {
   if (incoming) api('read-messages',{peer,id:incoming.id}).catch(error=>notice(error.message))
 }
 document.addEventListener('click',async event=>{
+  if (event.target.closest('a[data-hashtag]') && dialog.open) dialog.close()
   const el = event.target.closest('button')
   if (!el) return
   const {nav:destination,action,id} = el.dataset
@@ -312,6 +359,32 @@ document.addEventListener('click',async event=>{
       finally {el.disabled = false}
     } else if (!state.me) auth()
     else if (action==='compose') compose()
+    else if (action==='edit-post') compose($('#post-detail').post)
+    else if (action==='edit-comment') {
+      const comment = el.closest('.comment')
+      const text = comment.querySelector('.text').textContent
+      const post = $('#post-detail').dataset.id
+      comment.querySelector('form')?.remove()
+      comment.insertAdjacentHTML('beforeend',`<form data-form="edit-comment" data-id="${safe(id)}" data-post="${safe(post)}">
+        <label>Edit comment<textarea name="body" required maxlength="1500">\n${safe(text)}</textarea></label>
+        <div class="error" role="alert"></div><button class="primary">Save comment</button>
+        ${button('Cancel','read',post,'quiet')}</form>`)
+      comment.querySelector('textarea').focus()
+    }
+    else if (action==='bookmark') {
+      const detail = $('#post-detail')
+      const errorBox = detail.querySelector('.post-tools .error')
+      const post = detail.post
+      el.disabled = true
+      try {
+        await api('bookmark',{id,enabled:!post.saved})
+        post.saved = !post.saved
+        el.textContent = post.saved?'Remove bookmark':'Bookmark'
+        errorBox.textContent = ''
+        if (state.view==='bookmarks') render()
+      } catch (error) {errorBox.textContent = error.message}
+      finally {el.disabled = false}
+    }
     else if (action==='edit') profileEditor()
     else if (action==='connections') await showConnections(id)
     else if (action==='solve' || action==='unsolve') {
@@ -366,7 +439,18 @@ document.addEventListener('submit',async event=>{
   const errorBox = form.querySelector('.error')
   if (errorBox) errorBox.textContent = ''
   try {
-    if (action==='comment') {
+    if (action==='search') {
+      const query = new URLSearchParams()
+      for (const [key,value] of data) if (value.trim()) query.set(key,value.trim())
+      nav('search'+(query.size?'?'+query:''))
+    } else if (action==='edit-post') {
+      await api('edit-post',data)
+      render()
+      if (dialog.open && form.isConnected) await showPost(data.get('id'))
+    } else if (action==='edit-comment') {
+      await api('edit-comment',{id:form.dataset.id,body:data.get('body')})
+      if (dialog.open && form.isConnected) await showPost(form.dataset.post)
+    } else if (action==='comment') {
       await api('comments',{id:form.dataset.id,body:data.get('body')})
       if (dialog.open && form.isConnected) await showPost(form.dataset.id)
     } else if (action==='posts') {
