@@ -202,7 +202,7 @@ async function render() {
           ${messages.map(bubble).join('') || '<p class="chat-empty">No messages yet.</p>'}
         </div>
         ${person.following&&person.followed_by&&!person.blocked?`<form class="chat-composer" data-form="message">
-          <textarea name="body" aria-label="Message" placeholder="Write a message…" rows="2" required maxlength="2000"></textarea>
+          <textarea name="body" aria-label="Message" aria-keyshortcuts="Enter" placeholder="Write a message…" rows="2" required maxlength="2000" enterkeyhint="send"></textarea>
           <button class="primary">Send</button>
           <div class="error" role="alert"></div>
         </form>`:'<p class="chat-unavailable">You can send a DM once you both follow each other.</p>'}
@@ -285,6 +285,7 @@ document.addEventListener('submit',async event=>{
   const action = form.dataset.form
   const data = new FormData(form)
   const submit = form.querySelector('button:not([data-action])')
+  if (submit.disabled) return
   submit.disabled = true
   const errorBox = form.querySelector('.error')
   if (errorBox) errorBox.textContent = ''
@@ -296,8 +297,26 @@ document.addEventListener('submit',async event=>{
       nav('feed')
       notice('Post published.')
     } else if (action==='message') {
-      await api('messages',{id:state.id,body:data.get('body')})
-      render()
+      const input = form.elements.body
+      const draft = input.value
+      const body = draft.trim()
+      if (!body) return
+      const id = state.id
+      const thread = $('#thread')
+      await api('messages',{id,body})
+      if (!form.isConnected) return
+      if (input.value === draft) input.value = ''
+      if (document.activeElement === document.body) input.focus()
+      try {
+        const messages = await api('messages?id='+encodeURIComponent(id))
+        if (!thread.isConnected) return
+        const seen = new Set([...thread.querySelectorAll('.bubble')].map(message=>message.dataset.mid))
+        thread.querySelector('.chat-empty')?.remove()
+        thread.insertAdjacentHTML('beforeend',messages.filter(message=>!seen.has(message.id)).map(bubble).join(''))
+        thread.scrollTop = thread.scrollHeight
+      } catch {
+        errorBox.textContent = 'Message sent. Refresh the conversation to see it.'
+      }
     } else {
       const result = await api(action,Object.fromEntries(data))
       state.me = action==='profile' ? await api('me') : result
@@ -324,6 +343,12 @@ function movePost(direction) {
   return true
 }
 document.addEventListener('keydown',event=>{
+  const composer = event.target.closest('.chat-composer textarea')?.form
+  if (composer && event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+    event.preventDefault()
+    if (!event.repeat && event.target.value.trim()) composer.requestSubmit()
+    return
+  }
   if (!['ArrowUp','ArrowDown'].includes(event.key) || dialog.open || event.target.closest('input,textarea,select')) return
   if (movePost(event.key==='ArrowDown'?1:-1)) event.preventDefault()
 })
