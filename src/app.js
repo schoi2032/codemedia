@@ -68,6 +68,21 @@ function profileEditor() {
     <label>Bio<textarea name="bio" maxlength="500">${safe(state.me.bio)}</textarea></label>
     <div class="error" role="alert"></div><button class="primary">Save profile</button></form>`)
 }
+async function showConnections(list) {
+  const title = list === 'followers' ? 'Followers' : 'Following'
+  showDialog(title.toUpperCase(),`<h2>${title}</h2><div id="connections" aria-live="polite">Loading…</div>`)
+  const container = $('#connections')
+  try {
+    const users = await api(list)
+    if (!dialog.open || !container.isConnected) return
+    container.innerHTML = users.length ? `<ul class="connections">${users.map(user =>
+      `<li class="row">${button(avatar(user.name)+`<span>${safe(user.name)}<small>@${safe(user.id)}</small></span>`,'profile',user.id,'author')}
+        ${user.can_message ? button('DM','message',user.id,'primary') : ''}</li>`).join('')}</ul>`
+      : empty(list === 'followers' ? 'You have no followers yet.' : 'You aren’t following anyone yet.')
+  } catch (error) {
+    if (dialog.open && container.isConnected) container.textContent = error.message
+  }
+}
 function route() {
   const [view,id] = location.hash.slice(1).split('/')
   state.view = ['profile','thread'].includes(view) ? view : 'feed'
@@ -168,7 +183,9 @@ async function render() {
       if (revision !== state.revision) return
       const own = user.id===me.id
       main.innerHTML = heading('> WORKSPACE',own?'Your profile':'Profile')+`<section class="panel profile-card"><div class="row">${avatar(user.name)}<div><h2>${safe(user.name)}</h2><div class="muted">@${safe(user.id)}</div></div></div>
-        ${user.bio?'<p class="text">'+safe(user.bio)+'</p>':''}<p class="subtitle">${user.followers} followers · ${user.following_count} following</p><div class="tabs">
+        ${user.bio?'<p class="text">'+safe(user.bio)+'</p>':''}
+        ${own ? `<div class="tabs" aria-label="Connections">${button(user.followers+' followers','connections','followers')}${button(user.following_count+' following','connections','following')}</div>`
+          : `<p class="subtitle">${user.followers} followers · ${user.following_count} following</p>`}<div class="tabs">
         ${own?button('Edit profile','edit','','primary'):(user.blocked?'':button(user.following?'Unfollow':user.followed_by?'Follow back':'+ Follow',user.following?'unfollow':'follow',user.id)+(user.following&&user.followed_by?button('DM','message',user.id,'primary'):''))+button(user.blocked?'Unblock':'Block',user.blocked?'unblock':'block',user.id)}</div></section><section class="stack" id="profile-posts"></section>`
       await loadFeed($('#profile-posts'),revision,{user:user.id})
     } else if (view==='thread') {
@@ -218,8 +235,11 @@ document.addEventListener('click',async event=>{
     } else if (!state.me) auth()
     else if (action==='compose') compose()
     else if (action==='edit') profileEditor()
-    else if (action==='profile') nav('profile',id)
-    else if (action==='message') nav('thread',id)
+    else if (action==='connections') await showConnections(id)
+    else if (action==='profile' || action==='message') {
+      if (dialog.open) dialog.close()
+      nav(action==='profile'?'profile':'thread',id)
+    }
     else if (['follow','unfollow','block','unblock','delete'].includes(action)) {
       if (action==='delete' && !confirm('Delete this post?')) return
       el.disabled = true

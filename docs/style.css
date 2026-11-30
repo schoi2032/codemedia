@@ -40,3 +40,6 @@
   #follow-backs:not([hidden])+.viewer .feed{height:calc(100dvh - 256px)}
   .post-copy{padding:18px 14px 12px}
 }
+
+.connections{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.connections .author span{overflow-wrap:anywhere}

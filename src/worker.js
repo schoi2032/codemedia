@@ -123,6 +123,17 @@ export default {
         if (!user) fail('Profile unavailable.',404)
         return json(user)
       }
+      if (['/api/followers','/api/following'].includes(path) && !write) {
+        const followers = path === '/api/followers'
+        const account = followers ? 'uid' : 'target'
+        const owner = followers ? 'target' : 'uid'
+        return json(await rows(`SELECT users.id,users.name,
+          EXISTS (SELECT 1 FROM follows reciprocal WHERE reciprocal.${account}=? AND reciprocal.${owner}=users.id) AS can_message
+          FROM follows relationship JOIN users ON users.id=relationship.${account}
+          WHERE relationship.${owner}=?
+          AND NOT EXISTS (SELECT 1 FROM blocks WHERE (uid=? AND target=users.id) OR (uid=users.id AND target=?))
+          ORDER BY users.id`,me.id,me.id,me.id,me.id))
+      }
       if (path === '/api/follow-backs' && !write) {
         return json(await rows(`SELECT users.id,users.name FROM follows incoming
           JOIN users ON users.id=incoming.uid WHERE incoming.target=?
